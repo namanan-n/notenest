@@ -4,13 +4,13 @@ const cors = require('cors');
 const http = require('http');
 const { Server } = require('socket.io');
 const { randomUUID } = require('crypto');
+const path = require('path');
 
 const app = express();
+const server = http.createServer(app);
 
 app.use(cors());
 app.use(express.json());
-
-const server = http.createServer(app);
 
 const io = new Server(server, {
   cors: { origin: '*' }
@@ -37,7 +37,7 @@ app.post('/notes', (req, res) => {
     pinned = false
   } = req.body;
 
-  if (!title || !title.trim()) {
+  if (!title || typeof title !== 'string' || !title.trim()) {
     return res.status(400).json({
       error: 'Title is required'
     });
@@ -61,11 +61,11 @@ app.post('/notes', (req, res) => {
 
 // Update a note
 app.put('/notes/:id', (req, res) => {
-  const i = notes.findIndex(
-    n => n.id === req.params.id
+  const index = notes.findIndex(
+    note => note.id === req.params.id
   );
 
-  if (i === -1) {
+  if (index === -1) {
     return res.status(404).json({
       error: 'Note not found'
     });
@@ -81,26 +81,26 @@ app.put('/notes/:id', (req, res) => {
     });
   }
 
-  notes[i] = {
-    ...notes[i],
+  notes[index] = {
+    ...notes[index],
     ...req.body,
-    id: notes[i].id,
-    createdAt: notes[i].createdAt
+    id: notes[index].id,
+    createdAt: notes[index].createdAt
   };
 
   sync();
-  res.json(notes[i]);
+  res.json(notes[index]);
 });
 
 // Delete a note
 app.delete('/notes/:id', (req, res) => {
-  const before = notes.length;
+  const previousLength = notes.length;
 
   notes = notes.filter(
-    n => n.id !== req.params.id
+    note => note.id !== req.params.id
   );
 
-  if (notes.length === before) {
+  if (notes.length === previousLength) {
     return res.status(404).json({
       error: 'Note not found'
     });
@@ -110,8 +110,19 @@ app.delete('/notes/:id', (req, res) => {
   res.status(204).end();
 });
 
-// Start server
-server.listen(5000, () => {
-  console.log('NoteNest API running on http://localhost:5000');
+// Serve frontend
+const frontendPath = path.join(__dirname, '../client/dist');
+
+app.use(express.static(frontendPath));
+
+// Express 5 fallback route
+app.get('/{*splat}', (req, res) => {
+  res.sendFile(path.join(frontendPath, 'index.html'));
 });
 
+// Start server
+const PORT = process.env.PORT || 5000;
+
+server.listen(PORT, () => {
+  console.log(`NoteNest running on port ${PORT}`);
+});
