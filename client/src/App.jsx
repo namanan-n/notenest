@@ -1,482 +1,250 @@
 
-import { useEffect, useMemo, useState } from 'react';
-import { io } from 'socket.io-client';
-import ReactMarkdown from 'react-markdown';
-import { jsPDF } from 'jspdf';
-import './App.css';
-
-const API = 'http://localhost:5000';
-const socket = io(API);
-
-const emptyNote = {
-  title: '',
-  content: '',
-  tags: '',
-  colour: '#fff1d6',
-  pinned: false
-};
-
-const colours = [
-  '#fff1d6',
-  '#fce4ec',
-  '#e2f0ff',
-  '#e4f5e8',
-  '#eee5ff',
-  '#fff8c9'
-];
+import React, { useEffect, useState } from 'react';
 
 export default function App() {
-  const [notes, setNotes] = useState([]);
+  const [notes, setNotes] = useState(() => {
+    try {
+      return JSON.parse(localStorage.getItem('notenest_notes')) || [];
+    } catch {
+      return [];
+    }
+  });
+
+  const [title, setTitle] = useState('');
+  const [content, setContent] = useState('');
+  const [tag, setTag] = useState('Study');
   const [search, setSearch] = useState('');
-  const [selectedTag, setSelectedTag] = useState('All');
-  const [form, setForm] = useState(null);
-  const [editId, setEditId] = useState(null);
-  const [preview, setPreview] = useState(false);
-  const [error, setError] = useState('');
-  const [loading, setLoading] = useState(true);
-  const [status, setStatus] = useState('Connecting...');
+  const [editing, setEditing] = useState(null);
+  const [filter, setFilter] = useState('All');
 
-  // Fetch notes and listen for live changes
   useEffect(() => {
-    fetch(`${API}/notes`)
-      .then(res => {
-        if (!res.ok) throw new Error('Could not load notes');
-        return res.json();
-      })
-      .then(data => setNotes(data))
-      .catch(() => setError('Unable to connect to the server.'))
-      .finally(() => setLoading(false));
+    localStorage.setItem('notenest_notes', JSON.stringify(notes));
+  }, [notes]);
 
-    const handleChanges = data => setNotes(data);
+  const saveNote = () => {
+    if (!title.trim()) return alert('Please enter a title');
 
-    socket.on('connect', () => setStatus('Live sync active'));
-    socket.on('disconnect', () => setStatus('Reconnecting...'));
-    socket.on('notes:changed', handleChanges);
-
-    return () => {
-      socket.off('notes:changed', handleChanges);
-      socket.disconnect();
-    };
-  }, []);
-
-  // Collect all unique tags
-  const allTags = useMemo(
-    () => ['All', ...new Set(notes.flatMap(n => n.tags || []))],
-    [notes]
-  );
-
-  // Search, filter and sort notes
-  const visibleNotes = useMemo(() => {
-    return notes
-      .filter(n =>
-        selectedTag === 'All' || (n.tags || []).includes(selectedTag)
-      )
-      .filter(n =>
-        `${n.title} ${n.content} ${(n.tags || []).join(' ')}`
-          .toLowerCase()
-          .includes(search.toLowerCase())
-      )
-      .sort((a, b) =>
-        Number(b.pinned) - Number(a.pinned) ||
-        new Date(b.createdAt) - new Date(a.createdAt)
-      );
-  }, [notes, search, selectedTag]);
-
-  // Open new note form
-  function openNew() {
-    setForm({ ...emptyNote });
-    setEditId(null);
-    setPreview(false);
-    setError('');
-  }
-
-  // Open existing note
-  function openEdit(note) {
-    setForm({
-      ...note,
-      tags: (note.tags || []).join(', ')
-    });
-    setEditId(note.id);
-    setPreview(false);
-    setError('');
-  }
-
-  function closeForm() {
-    setForm(null);
-    setEditId(null);
-    setError('');
-  }
-
-  // Create or update note
-  async function saveNote() {
-    if (!form.title.trim()) {
-      setError('Please enter a note title.');
-      return;
+    if (editing) {
+      setNotes(notes.map(n => n.id === editing
+        ? { ...n, title, content, tag }
+        : n
+      ));
+      setEditing(null);
+    } else {
+      setNotes([{
+        id: Date.now(),
+        title,
+        content,
+        tag,
+        pinned: false,
+        date: new Date().toLocaleDateString()
+      }, ...notes]);
     }
 
-    const body = {
-      ...form,
-      tags: form.tags.split(',').map(t => t.trim()).filter(Boolean)
-    };
+    setTitle('');
+    setContent('');
+    setTag('Study');
+  };
 
-    try {
-      const response = await fetch(
-        editId ? `${API}/notes/${editId}` : `${API}/notes`,
-        {
-          method: editId ? 'PUT' : 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(body)
-        }
-      );
+  const editNote = n => {
+    setTitle(n.title);
+    setContent(n.content);
+    setTag(n.tag);
+    setEditing(n.id);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
 
-      const data = await response.json();
-
-      if (!response.ok) {
-        setError(data.error || 'Unable to save note.');
-        return;
-      }
-
-      closeForm();
-    } catch {
-      setError('Server connection failed.');
+  const deleteNote = id => {
+    if (window.confirm('Delete this note?')) {
+      setNotes(notes.filter(n => n.id !== id));
     }
-  }
+  };
 
-  // Delete note
-  async function deleteNote(id) {
-    if (!window.confirm('Are you sure you want to delete this note?')) {
-      return;
-    }
+  const togglePin = id => {
+    setNotes(notes.map(n =>
+      n.id === id ? { ...n, pinned: !n.pinned } : n
+    ));
+  };
 
-    try {
-      const response = await fetch(`${API}/notes/${id}`, {
-        method: 'DELETE'
-      });
+  const visibleNotes = notes
+    .filter(n => filter === 'All' ||
+      (filter === 'Pinned' ? n.pinned : n.tag === filter))
+    .filter(n => (n.title + ' ' + n.content + ' ' + n.tag)
+      .toLowerCase().includes(search.toLowerCase()))
+    .sort((a, b) => Number(b.pinned) - Number(a.pinned));
 
-      if (!response.ok) {
-        alert('Unable to delete note.');
-      }
-    } catch {
-      alert('Server connection failed.');
-    }
-  }
-
-  // Pin or unpin
-  async function togglePin(note) {
-    try {
-      await fetch(`${API}/notes/${note.id}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ pinned: !note.pinned })
-      });
-    } catch {
-      alert('Unable to update pin.');
-    }
-  }
-
-  // Export Markdown
-  function exportMarkdown() {
-    const content = notes.map(note =>
-      `# ${note.title}\n\n${note.content}\n\nTags: ${(note.tags || []).join(', ')}\n\n---`
-    ).join('\n\n');
-
-    const blob = new Blob([content], {
-      type: 'text/markdown;charset=utf-8'
-    });
-
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = 'notenest-notes.md';
-    link.click();
-    URL.revokeObjectURL(url);
-  }
-
-  // Export PDF
-  function exportPDF() {
-    const doc = new jsPDF();
-    let y = 18;
-
-    doc.setFontSize(22);
-    doc.text('NoteNest - My Notes', 15, y);
-    y += 15;
-
-    notes.forEach(note => {
-      if (y > 265) {
-        doc.addPage();
-        y = 18;
-      }
-
-      doc.setFontSize(15);
-      const titleLines = doc.splitTextToSize(note.title, 180);
-      doc.text(titleLines, 15, y);
-      y += titleLines.length * 7 + 3;
-
-      doc.setFontSize(10);
-      const contentLines = doc.splitTextToSize(note.content || '', 180);
-
-      contentLines.forEach(line => {
-        if (y > 280) {
-          doc.addPage();
-          y = 18;
-        }
-        doc.text(line, 15, y);
-        y += 6;
-      });
-
-      y += 5;
-      doc.setFontSize(9);
-      doc.text(`Tags: ${(note.tags || []).join(', ')}`, 15, y);
-      y += 12;
-    });
-
-    doc.save('notenest-notes.pdf');
-  }
+  const card = {
+    background: '#fff',
+    borderRadius: 14,
+    padding: 18,
+    boxShadow: '0 3px 15px #24144b12',
+    border: '1px solid #eee'
+  };
 
   return (
-    <div className="app">
-      <header className="topbar">
-        <div className="brand">
-          <div className="brand-icon">N</div>
+    <div style={{
+      minHeight: '100vh',
+      background: '#f5f2ff',
+      color: '#29213d',
+      fontFamily: 'Arial, sans-serif',
+      padding: '20px',
+      boxSizing: 'border-box'
+    }}>
+      <style>{`
+        * { box-sizing: border-box; }
+        input, textarea, select, button { font: inherit; }
+        button { cursor: pointer; }
+        .note-grid {
+          display: grid;
+          grid-template-columns: repeat(auto-fill,minmax(250px,1fr));
+          gap: 16px;
+        }
+        .note-input {
+          width: 100%; padding: 12px; border: 1px solid #ddd;
+          border-radius: 9px; margin: 7px 0 14px;
+        }
+        .action {
+          border: 0; border-radius: 8px; padding: 10px 14px;
+          background: #7252c7; color: white; margin: 4px;
+        }
+        .secondary {
+          background: #eee9fa; color: #49377b;
+        }
+        @media(max-width:600px) {
+          .page { padding: 12px !important; }
+          .note-grid { grid-template-columns: 1fr; }
+        }
+      `}</style>
+
+      <div className="page" style={{ maxWidth: 1100, margin: 'auto' }}>
+        <header style={{
+          display: 'flex', justifyContent: 'space-between',
+          alignItems: 'center', flexWrap: 'wrap', gap: 10,
+          marginBottom: 25
+        }}>
           <div>
-            <h1>NoteNest</h1>
-            <p>Your thoughts, beautifully organized.</p>
+            <h1 style={{ margin: 0, color: '#6243ae' }}>✦ NoteNest</h1>
+            <p style={{ margin: '6px 0', color: '#777' }}>
+              Your personal space for ideas and notes
+            </p>
           </div>
-        </div>
+          <strong>{notes.length} Notes</strong>
+        </header>
 
-        <div className="header-actions">
-          <button className="export-btn" onClick={exportPDF}>
-            PDF Export
-          </button>
-          <button className="export-btn" onClick={exportMarkdown}>
-            MD Export
-          </button>
-          <button className="primary-btn" onClick={openNew}>
-            + New Note
-          </button>
-        </div>
-      </header>
-
-      <main>
-        <section className="welcome">
-          <div>
-            <p className="eyebrow">YOUR PERSONAL WORKSPACE</p>
-            <h2>Good ideas deserve a home.</h2>
-            <p>Capture your thoughts, organize your plans and keep creating.</p>
-          </div>
-          <div className="welcome-icon">✦</div>
-        </section>
-
-        <section className="stats">
-          <div className="stat-card">
-            <span>📝</span>
-            <div>
-              <strong>{notes.length}</strong>
-              <small>Total Notes</small>
-            </div>
-          </div>
-
-          <div className="stat-card">
-            <span>📌</span>
-            <div>
-              <strong>{notes.filter(n => n.pinned).length}</strong>
-              <small>Pinned Notes</small>
-            </div>
-          </div>
-
-          <div className="stat-card">
-            <span>🏷️</span>
-            <div>
-              <strong>{allTags.length - 1}</strong>
-              <small>Categories</small>
-            </div>
-          </div>
-        </section>
-
-        <section className="toolbar">
-          <div>
-            <h2>My Notes</h2>
-            <p>All your important thoughts in one place.</p>
-          </div>
+        <section style={{ ...card, marginBottom: 22 }}>
+          <h2>{editing ? 'Edit Note' : 'Create a New Note'}</h2>
 
           <input
-            className="search"
-            placeholder="🔍 Search your notes..."
-            value={search}
-            onChange={e => setSearch(e.target.value)}
+            className="note-input"
+            placeholder="Note title"
+            value={title}
+            onChange={e => setTitle(e.target.value)}
           />
+
+          <textarea
+            className="note-input"
+            placeholder="Write your note here..."
+            rows="5"
+            value={content}
+            onChange={e => setContent(e.target.value)}
+          />
+
+          <select
+            className="note-input"
+            value={tag}
+            onChange={e => setTag(e.target.value)}
+          >
+            <option>Study</option>
+            <option>Programming</option>
+            <option>Projects</option>
+            <option>Personal</option>
+            <option>Important</option>
+            <option>To-do</option>
+          </select>
+
+          <button className="action" onClick={saveNote}>
+            {editing ? 'Update Note' : 'Add Note'}
+          </button>
+
+          {editing && (
+            <button className="action secondary" onClick={() => {
+              setEditing(null);
+              setTitle('');
+              setContent('');
+              setTag('Study');
+            }}>
+              Cancel
+            </button>
+          )}
         </section>
 
-        <div className="sync-status">
-          <span className="status-dot"></span>
-          {status}
-        </div>
+        <input
+          className="note-input"
+          placeholder="Search your notes..."
+          value={search}
+          onChange={e => setSearch(e.target.value)}
+        />
 
-        <div className="tag-list">
-          {allTags.map(t => (
+        <div style={{
+          display: 'flex', flexWrap: 'wrap', gap: 7,
+          marginBottom: 20
+        }}>
+          {['All', 'Pinned', 'Study', 'Programming',
+            'Projects', 'Personal', 'Important', 'To-do'].map(f => (
             <button
-              key={t}
-              className={selectedTag === t ? 'tag active-tag' : 'tag'}
-              onClick={() => setSelectedTag(t)}
+              key={f}
+              className={`action ${filter === f ? '' : 'secondary'}`}
+              onClick={() => setFilter(f)}
             >
-              {t}
+              {f}
             </button>
           ))}
         </div>
 
-        {error && !form && <p className="error">{error}</p>}
-
-        {loading ? (
-          <div className="empty-state">Loading your notes...</div>
-        ) : visibleNotes.length === 0 ? (
-          <div className="empty-state">
-            <div className="empty-icon">✎</div>
-            <h3>{notes.length === 0 ? 'Your notebook is empty!' : 'No notes found'}</h3>
-            <p>
-              {notes.length === 0
-                ? 'Start by creating your first note.'
-                : 'Try another search or category.'}
-            </p>
-            {notes.length === 0 && (
-              <button className="primary-btn" onClick={openNew}>
-                + Create First Note
-              </button>
-            )}
-          </div>
-        ) : (
-          <section className="notes-grid">
-            {visibleNotes.map(note => (
-              <article
-                className="note-card"
-                key={note.id}
-                style={{ backgroundColor: note.colour }}
-              >
-                <div className="note-heading">
-                  <h3>{note.title}</h3>
-                  {note.pinned && <span title="Pinned">📌</span>}
-                </div>
-
-                <div className="note-content">
-                  <ReactMarkdown>{note.content || '*No content yet*'}</ReactMarkdown>
-                </div>
-
-                <div className="note-tags">
-                  {(note.tags || []).map(t => (
-                    <span key={t}>#{t}</span>
-                  ))}
-                </div>
-
-                <small className="note-date">
-                  {new Date(note.createdAt).toLocaleDateString()}
-                </small>
-
-                <div className="note-actions">
-                  <button onClick={() => togglePin(note)}>
-                    {note.pinned ? 'Unpin' : '📌 Pin'}
-                  </button>
-                  <button onClick={() => openEdit(note)}>✎ Edit</button>
-                  <button className="delete-btn" onClick={() => deleteNote(note.id)}>
-                    🗑 Delete
-                  </button>
-                </div>
-              </article>
-            ))}
-          </section>
-        )}
-      </main>
-
-      {form && (
-        <div className="overlay" onClick={closeForm}>
-          <div className="modal" onClick={e => e.stopPropagation()}>
-            <div className="modal-header">
-              <div>
-                <h2>{editId ? 'Edit Note' : 'Create New Note'}</h2>
-                <p>Write down your thoughts and ideas.</p>
+        <div className="note-grid">
+          {visibleNotes.map(n => (
+            <article key={n.id} style={card}>
+              <div style={{
+                display: 'flex', justifyContent: 'space-between',
+                gap: 8, alignItems: 'center'
+              }}>
+                <span style={{
+                  background: '#eee8ff', color: '#6243ae',
+                  padding: '5px 10px', borderRadius: 20,
+                  fontSize: 12
+                }}>{n.tag}</span>
+                <button
+                  onClick={() => togglePin(n.id)}
+                  style={{ border: 0, background: 'none' }}
+                  title="Pin note"
+                >{n.pinned ? '📌' : '📍'}</button>
               </div>
-              <button className="close-btn" onClick={closeForm}>✕</button>
-            </div>
 
-            <label>Note Title</label>
-            <input
-              className="form-input"
-              placeholder="Give your note a title..."
-              value={form.title}
-              onChange={e => setForm({ ...form, title: e.target.value })}
-            />
+              <h3>{n.title}</h3>
+              <p style={{ whiteSpace: 'pre-wrap', color: '#625d6c' }}>
+                {n.content}
+              </p>
+              <small style={{ color: '#999' }}>{n.date}</small>
 
-            <div className="editor-heading">
-              <label>Note Content (Markdown supported)</label>
-              <div className="switch">
-                <button
-                  className={!preview ? 'selected' : ''}
-                  onClick={() => setPreview(false)}
-                >
-                  Write
+              <div style={{ marginTop: 14 }}>
+                <button className="action" onClick={() => editNote(n)}>
+                  Edit
                 </button>
-                <button
-                  className={preview ? 'selected' : ''}
-                  onClick={() => setPreview(true)}
-                >
-                  Preview
+                <button className="action secondary"
+                  onClick={() => deleteNote(n.id)}>
+                  Delete
                 </button>
               </div>
-            </div>
-
-            {preview ? (
-              <div className="preview-area">
-                <ReactMarkdown>{form.content}</ReactMarkdown>
-              </div>
-            ) : (
-              <textarea
-                className="form-textarea"
-                placeholder={'# My Note\n\n- First idea\n- Second idea\n\nWrite something wonderful...'}
-                value={form.content}
-                onChange={e => setForm({ ...form, content: e.target.value })}
-              />
-            )}
-
-            <label>Tags (separate with commas)</label>
-            <input
-              className="form-input"
-              placeholder="Study, Personal, Work"
-              value={form.tags}
-              onChange={e => setForm({ ...form, tags: e.target.value })}
-            />
-
-            <label>Choose Note Colour</label>
-            <div className="colour-list">
-              {colours.map(c => (
-                <button
-                  key={c}
-                  aria-label={`Choose ${c}`}
-                  className={form.colour === c ? 'colour selected-colour' : 'colour'}
-                  style={{ backgroundColor: c }}
-                  onClick={() => setForm({ ...form, colour: c })}
-                />
-              ))}
-            </div>
-
-            <label className="pin-label">
-              <input
-                type="checkbox"
-                checked={form.pinned}
-                onChange={e => setForm({ ...form, pinned: e.target.checked })}
-              />
-              Pin this note to the top
-            </label>
-
-            {error && <p className="error">{error}</p>}
-
-            <div className="modal-actions">
-              <button className="cancel-btn" onClick={closeForm}>Cancel</button>
-              <button className="primary-btn" onClick={saveNote}>
-                {editId ? 'Save Changes' : 'Create Note'}
-              </button>
-            </div>
-          </div>
+            </article>
+          ))}
         </div>
-      )}
+
+        {visibleNotes.length === 0 && (
+          <div style={{ textAlign: 'center', padding: 40, color: '#777' }}>
+            No notes found. Create your first note!
+          </div>
+        )}
+      </div>
     </div>
   );
 }
-
