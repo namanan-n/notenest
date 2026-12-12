@@ -1,0 +1,7 @@
+services:
+  - type: web
+    name: notenest
+    runtime: node
+    rootDir: .
+    buildCommand: cd server && npm install && cd ../client && npm install && npm run build
+    startCommand: cd server && node index.js
